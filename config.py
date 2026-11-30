@@ -64,8 +64,8 @@ class RADAConfig:
     device: str = "auto"  # auto | cuda | xpu | mps | cpu
 
     # Edit-Friendly DDPM Inversion (Huberman-Spiegelglas et al., CVPR 2024)
-    num_diffusion_steps: int = 50
-    skip: int = 35
+    num_diffusion_steps: int = 25
+    skip: int = 17
     eta: float = 1.0
 
     # Adaptive Spatial Field M(x,y)

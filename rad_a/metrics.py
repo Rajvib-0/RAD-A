@@ -129,7 +129,7 @@ class RADAEvaluator:
         self.cfg = cfg
         self.device = device
         # Evaluation encoders run safely in float32 on device (or CPU if XPU lacks an op)
-        self.eval_device = device if device in ("cuda", "xpu") else "cpu"
+        self.eval_device = device if device == "cuda" else "cpu"
 
         # 1. White-box ArcFace (InsightFace buffalo_l) — always CPUExecutionProvider for stability
         from insightface.app import FaceAnalysis
@@ -182,9 +182,18 @@ class RADAEvaluator:
     def extract_arcface_attributes(self, img: Image.Image) -> Optional[Dict[str, object]]:
         bgr = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
         faces = self.arcface.get(bgr)
+        pad = 0
+        if not faces:
+            pad = 128
+            bgr_pad = cv2.copyMakeBorder(bgr, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+            faces = self.arcface.get(bgr_pad)
         if not faces:
             return None
         face = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+        if pad > 0:
+            face.bbox = np.array(face.bbox, dtype=np.float32) - pad
+            if getattr(face, 'landmark_2d_106', None) is not None:
+                face.landmark_2d_106 = np.array(face.landmark_2d_106, dtype=np.float32) - pad
         return {
             "embedding": _l2_norm(face.normed_embedding),
             "bbox": np.array(face.bbox, dtype=np.float32),

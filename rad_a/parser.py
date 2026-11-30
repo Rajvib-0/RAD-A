@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image
 import torch
 import torch.nn.functional as F
-from transformers import AutoImageProcessor, SegformerForSemanticSegmentation
+from transformers import SegformerImageProcessor, SegformerForSemanticSegmentation
 
 from config import PARSING_LABELS, REGION_COLORS, REGION_NAMES, RADAConfig
 
@@ -16,9 +16,9 @@ class SemanticFaceParser:
 
     def __init__(self, cfg: RADAConfig, device: str):
         self.cfg = cfg
-        self.device = device
-        self.processor = AutoImageProcessor.from_pretrained(cfg.segformer_model_id)
-        self.model = SegformerForSemanticSegmentation.from_pretrained(cfg.segformer_model_id).to(device).eval()
+        self.device = "cuda" if device == "cuda" else "cpu"
+        self.processor = SegformerImageProcessor.from_pretrained(cfg.segformer_model_id)
+        self.model = SegformerForSemanticSegmentation.from_pretrained(cfg.segformer_model_id).to(self.device).eval()
 
     @torch.no_grad()
     def parse(self, img: Image.Image) -> Dict[str, object]:

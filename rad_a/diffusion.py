@@ -39,7 +39,16 @@ class RADADiffusionEngine:
             image_encoder_folder=None,
         )
         self.pipe.set_ip_adapter_scale(cfg.ip_adapter_scale)
-        self.pipe.to(device)
+
+        if device == "xpu":
+            # Keep ONLY UNet on Intel Arc iGPU; keep VAE & Text Encoder on CPU to stay under ~1.8 GB VRAM
+            self.pipe.unet.to(device, dtype=dtype)
+            self.pipe.vae.to("cpu", dtype=torch.float32)
+            self.pipe.text_encoder.to("cpu", dtype=torch.float32)
+        else:
+            self.pipe.to(device)
+
+        self.pipe.vae.enable_slicing()
         self.pipe.unet.eval()
         self.pipe.vae.eval()
         self.pipe.text_encoder.eval()
@@ -48,24 +57,28 @@ class RADADiffusionEngine:
 
     @torch.no_grad()
     def get_text_embed(self, prompt: str = "") -> torch.Tensor:
+        te_dev = self.pipe.text_encoder.device
         tokens = self.pipe.tokenizer(
             prompt,
             padding="max_length",
             max_length=self.pipe.tokenizer.model_max_length,
             truncation=True,
             return_tensors="pt",
-        ).input_ids.to(self.device)
-        return self.pipe.text_encoder(tokens)[0].to(self.dtype)
+        ).input_ids.to(te_dev)
+        return self.pipe.text_encoder(tokens)[0].to(self.device, dtype=self.dtype)
 
     @torch.no_grad()
     def encode_vae(self, img: Image.Image) -> torch.Tensor:
+        vae_dev, vae_dtype = self.pipe.vae.device, self.pipe.vae.dtype
         arr = np.array(img).astype(np.float32) / 127.5 - 1.0
-        x = torch.from_numpy(arr).permute(2, 0, 1).unsqueeze(0).to(self.device, dtype=self.dtype)
-        return self.pipe.vae.encode(x).latent_dist.mean * self.pipe.vae.config.scaling_factor
+        x = torch.from_numpy(arr).permute(2, 0, 1).unsqueeze(0).to(vae_dev, dtype=vae_dtype)
+        lat = self.pipe.vae.encode(x).latent_dist.mean * self.pipe.vae.config.scaling_factor
+        return lat.to(self.device, dtype=self.dtype)
 
     @torch.no_grad()
     def decode_vae(self, latents: torch.Tensor) -> Image.Image:
-        x = self.pipe.vae.decode(latents / self.pipe.vae.config.scaling_factor).sample
+        vae_dev, vae_dtype = self.pipe.vae.device, self.pipe.vae.dtype
+        x = self.pipe.vae.decode((latents / self.pipe.vae.config.scaling_factor).to(vae_dev, dtype=vae_dtype)).sample
         x = (x / 2.0 + 0.5).clamp(0.0, 1.0)
         arr = (x[0].permute(1, 2, 0).float().cpu().numpy() * 255.0).round().astype(np.uint8)
         return Image.fromarray(arr)
@@ -78,7 +91,6 @@ class RADADiffusionEngine:
         eta: Optional[float] = None,
         seed: Optional[int] = None,
     ) -> Tuple[List[int], Dict[int, torch.Tensor], Dict[int, torch.Tensor]]:
-        """Extract edit-friendly DDPM noise maps (Huberman-Spiegelglas et al., CVPR 2024)."""
         n_steps = num_steps or self.cfg.num_diffusion_steps
         eta_val = self.cfg.eta if eta is None else eta
         run_seed = self.cfg.seed if seed is None else seed
@@ -88,7 +100,6 @@ class RADADiffusionEngine:
         timesteps = self.pipe.scheduler.timesteps.tolist()
         alphas_cumprod = self.pipe.scheduler.alphas_cumprod.to(self.device, dtype=torch.float32)
 
-        # CPU generator for deterministic cross-device reproducibility (CUDA == XPU == CPU)
         gen = torch.Generator(device="cpu").manual_seed(run_seed)
         zero_id = torch.zeros((1, 1, 512), device=self.device, dtype=self.dtype)
 
@@ -141,7 +152,6 @@ class RADADiffusionEngine:
         delay_steps: int = 0,
         fallback_mask_np: Optional[np.ndarray] = None,
     ) -> Image.Image:
-        """Denoise with direct target_id_np and continuous spatial modulation M(x,y) in [0, 1]."""
         skip_val = self.cfg.skip if skip is None else skip
         cfg_scale = self.cfg.guidance_scale if guidance_scale is None else guidance_scale
         decay_on = self.cfg.use_timestep_decay if use_timestep_decay is None else use_timestep_decay
@@ -159,10 +169,7 @@ class RADADiffusionEngine:
             .view(1, 1, 512)
             .to(self.device, dtype=self.dtype)
         )
-        img_embeds_both = torch.cat([zero_id, target_id], dim=0)
-
         cond_txt = cond_text if cond_text is not None else self.null_text
-        text_both = torch.cat([self.null_text, cond_txt], dim=0)
 
         M_lat = torch.from_numpy(
             cv2.resize(spatial_map_np.astype(np.float32), (w_lat, h_lat), interpolation=cv2.INTER_LINEAR)
@@ -179,15 +186,24 @@ class RADADiffusionEngine:
             t_prev = active_steps[idx + 1] if (idx + 1) < len(active_steps) else -1
             a_t, a_prev, sigma_t = _posterior_terms(alphas_cumprod, t, t_prev, self.cfg.eta)
 
-            eps_both = self.pipe.unet(
-                torch.cat([x_t, x_t], dim=0),
-                t,
-                encoder_hidden_states=text_both,
-                added_cond_kwargs={"image_embeds": [img_embeds_both]},
-            ).sample.float()
-            eps_uncond, eps_cond = eps_both[0:1], eps_both[1:2]
-            eps_cfg = cfg_scale * eps_cond + (1.0 - cfg_scale) * eps_uncond
+            if self.device == "xpu":
+                eps_uncond = self.pipe.unet(
+                    x_t, t, encoder_hidden_states=self.null_text, added_cond_kwargs={"image_embeds": [zero_id]}
+                ).sample.float()
+                eps_cond = self.pipe.unet(
+                    x_t, t, encoder_hidden_states=cond_txt, added_cond_kwargs={"image_embeds": [target_id]}
+                ).sample.float()
+            else:
+                img_embeds_both = torch.cat([zero_id, target_id], dim=0)
+                text_both = torch.cat([self.null_text, cond_txt], dim=0)
+                eps_both = self.pipe.unet(
+                    torch.cat([x_t, x_t], dim=0), t,
+                    encoder_hidden_states=text_both,
+                    added_cond_kwargs={"image_embeds": [img_embeds_both]},
+                ).sample.float()
+                eps_uncond, eps_cond = eps_both[0:1], eps_both[1:2]
 
+            eps_cfg = cfg_scale * eps_cond + (1.0 - cfg_scale) * eps_uncond
             active_M = F_lat if idx < delay_steps else M_lat
             w_t = 1.0
             if decay_on and len(active_steps) > 1:
