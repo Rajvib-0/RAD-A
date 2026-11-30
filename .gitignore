@@ -1,0 +1,17 @@
+# Python / OS caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+
+# Downloaded datasets & large raw outputs (keep CSVs, JSONs, and paper figures in Git!)
+data/
+results/*/raw_images/
+results/*/embeddings_cache.npz
+*.pt
+*.pth
+*.bin
+*.onnx
+*.safetensors
