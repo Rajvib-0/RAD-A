@@ -113,7 +113,7 @@ def main() -> None:
         parsed = parser.parse(orig)
         ctrl = compute_spatial_field(orig, parsed, orig_attrs["embedding"], evaluator.get_arcface_embedding, cfg)
         target_id, steer_info = steerer.compute_target_embedding(
-            orig_attrs["embedding"], orig_attrs["gender"], image_key=img_path.name
+            orig_attrs["embedding"], orig_attrs["gender"], image_key=img_path.name, age=orig_attrs["age"]
         )
 
         timesteps, xts, zs = engine.edit_friendly_ddpm_invert(orig)
