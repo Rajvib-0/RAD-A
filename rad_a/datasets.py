@@ -76,9 +76,9 @@ def _prepare_ffhq(data_dir: Path, dev_size: int, test_size: int, image_size: int
     # Try kagglehub first (vincenttu/mini-ffhq-512 or full FFHQ if available)
     try:
         import kagglehub
-        print("[Dataset] Fetching FFHQ via kagglehub (arnaud58/flickrfaceshq-dataset-ffhq)...")
+        print("[Dataset] Fetching FFHQ via kagglehub (vincenttu/mini-ffhq-512)...")
         try:
-            kpath = Path(kagglehub.dataset_download("arnaud58/flickrfaceshq-dataset-ffhq"))
+            kpath = Path(kagglehub.dataset_download("vincenttu/mini-ffhq-512"))
         except Exception:
             print("[Dataset] Falling back to kagglehub vincenttu/mini-ffhq-512...")
             kpath = Path(kagglehub.dataset_download("vincenttu/mini-ffhq-512"))
