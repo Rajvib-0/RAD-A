@@ -45,6 +45,8 @@ Key findings:
 
 * **Trade-offs:** Gaze error is slightly higher than NullFace, and raw identity suppression at the balanced default (`112.4°`) is gentler than full antipodal steering; increasing the tilt angle recovers strict privacy.
 
+<img src="assets/fig_teaser_chq.jpg" width="700" alt="Teaser image">
+ 
 ## Installation
 
 ```
