@@ -2,9 +2,8 @@
 
 Training-free face anonymization on a frozen Stable Diffusion model. RAD-A extends NullFace (Kung et al., IEEE FG 2026) and is implemented from scratch with no NullFace code dependency.
 
-![Architecture diagram](assets/figradaarch.png)
+<img src="assets/fig_rada_arch.png" width="700" alt="Architecture diagram">
 
-![Teaser image](assets/figteaserchq.jpg)
 ## What it does
 
 RAD-A replaces three parts of NullFace:
